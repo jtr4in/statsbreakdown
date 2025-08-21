@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Lead Report Analyzer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: sans-serif; margin: 2rem; }
+    h1 { font-size: 1.7rem; }
+    input[type="file"] { margin-bottom: 1rem; }
+    #stats, #summary, #table-container { margin-top: 2rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { border: 1px solid #ccc; padding: 0.3rem; text-align: left; }
+    th { background: #f4f4f4; }
+    .flex-row { display: flex; gap: 2rem; flex-wrap: wrap; }
+    .summary-box { background: #f9f9f9; padding: 1rem; margin-bottom: 1rem; border-radius: 6px; box-shadow: 0 1px 2px #ddd; }
+    label { margin-right: 0.5rem; }
+    select, input[type="date"] { margin-right: 1rem; }
+    .hidden { display: none; }
+  </style>
+  <!-- PapaParse for CSV parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+</head>
+<body>
+  <h1>Lead Report Analyzer</h1>
+  <p>Upload your CSV file to analyze leads, totals, trends, and more.</p>
+  <input type="file" id="csvFile" accept=".csv">
+
+  <div id="controls" class="hidden">
+    <div class="flex-row">
+      <div>
+        <label for="groupBy">Group By:</label>
+        <select id="groupBy">
+          <option value="Subid1">Subid1</option>
+          <option value="Subid2">Subid2</option>
+          <option value="Date">Date</option>
+          <option value="Affiliate">Affiliate</option>
+          <option value="Campaign">Campaign</option>
+        </select>
+      </div>
+      <div>
+        <label for="dateFilter">Filter by Date:</label>
+        <input type="date" id="dateFilter">
+        <button id="clearDate">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="summary"></div>
+  <div id="stats"></div>
+  <div id="table-container"></div>
+
+  <script>
+    let leads = [];
+    let headers = [];
+    let summaryData = {};
+
+    // Utility: parse date in MM/DD/YYYY or M/D/YYYY or YYYY-MM-DD or similar
+    function parseDate(str) {
+      if (!str) return null;
+      const d = new Date(str);
+      if (!isNaN(d)) return d;
+      // Try custom parsing
+      const parts = str.split(/[\/\s:]+/);
+      if (parts.length >= 3) {
+        let y, m, d;
+        if (parts[2].length === 4) { // MM/DD/YYYY
+          m = parseInt(parts[0]) - 1;
+          d = parseInt(parts[1]);
+          y = parseInt(parts[2]);
+        } else { // YYYY-MM-DD
+          y = parseInt(parts[0]);
+          m = parseInt(parts[1]) - 1;
+          d = parseInt(parts[2]);
+        }
+        return new Date(y, m, d);
+      }
+      return null;
+    }
+
+    document.getElementById('csvFile').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: true,
+        complete: function(results) {
+          leads = results.data.filter(row => row["Lead ID"]); // Remove empty rows
+          headers = results.meta.fields;
+          document.getElementById('controls').classList.remove('hidden');
+          renderStats();
+        }
+      });
+    });
+
+    document.getElementById('groupBy').addEventListener('change', renderStats);
+    document.getElementById('dateFilter').addEventListener('input', renderStats);
+    document.getElementById('clearDate').addEventListener('click', function() {
+      document.getElementById('dateFilter').value = '';
+      renderStats();
+    });
+
+    function renderStats() {
+      let groupBy = document.getElementById('groupBy').value;
+      let dateFilter = document.getElementById('dateFilter').value;
+      let filteredLeads = leads;
+
+      if (dateFilter) {
+        filteredLeads = leads.filter(row => {
+          let d = parseDate(row["Date"]);
+          if (!d) return false;
+          // dateFilter is yyyy-mm-dd
+          let f = new Date(dateFilter);
+          return d.getFullYear() === f.getFullYear() &&
+                 d.getMonth() === f.getMonth() &&
+                 d.getDate() === f.getDate();
+        });
+      }
+
+      // Group and summarize
+      summaryData = {};
+      filteredLeads.forEach(row => {
+        let key = row[groupBy] || "(blank)";
+        if (!summaryData[key]) {
+          summaryData[key] = { count: 0, sales: 0, net: 0, leads: [], dates: {} };
+        }
+        summaryData[key].count += 1;
+        let sales = parseFloat(row["Sales"]) || 0;
+        summaryData[key].sales += sales;
+        let net = parseFloat(row["Net Rate"]) || 0;
+        summaryData[key].net += net;
+        summaryData[key].leads.push(row);
+
+        // Trend by date
+        let d = parseDate(row["Date"]);
+        if (d) {
+          let ds = d.toISOString().split('T')[0];
+          summaryData[key].dates[ds] = (summaryData[key].dates[ds] || 0) + 1;
+        }
+      });
+
+      // Overall summary
+      let totalLeads = filteredLeads.length;
+      let totalSales = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Sales"]) || 0), 0);
+      let totalNet = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Net Rate"]) || 0), 0);
+      let uniqueDates = [...new Set(filteredLeads.map(r => (parseDate(r["Date"])||"").toISOString().split('T')[0]))];
+
+      // EPC (Earnings Per Click): totalNet / total clicks
+      let totalClicks = filteredLeads.length;
+      let epc = totalClicks ? (totalNet / totalClicks).toFixed(2) : "0.00";
+
+      document.getElementById('summary').innerHTML = `
+        <div class="summary-box">
+          <strong>Total Leads:</strong> ${totalLeads}
+          <strong style="margin-left:2rem;">Total Sales:</strong> ${totalSales}
+          <strong style="margin-left:2rem;">Total Net:</strong> $${totalNet}
+          <strong style="margin-left:2rem;">EPC:</strong> $${epc}
+          <strong style="margin-left:2rem;">Date Range:</strong> ${uniqueDates.length ? uniqueDates[0] + " to " + uniqueDates[uniqueDates.length-1] : "N/A"}
+        </div>
+      `;
+
+      // Table: group breakdown
+      let rows = [];
+      Object.entries(summaryData).forEach(([key, data]) => {
+        let trendHtml = Object.entries(data.dates).map(([date, count]) => `${date}: ${count}`).join("<br>");
+        rows.push(`
+          <tr>
+            <td>${key}</td>
+            <td>${data.count}</td>
+            <td>${data.sales}</td>
+            <td>$${data.net}</td>
+            <td>$${(data.net/data.count).toFixed(2)}</td>
+            <td>${trendHtml}</td>
+          </tr>
+        `);
+      });
+
+      document.getElementById('stats').innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>${groupBy}</th>
+              <th>Lead Count</th>
+              <th>Sales</th>
+              <th>Net</th>
+              <th>EPC</th>
+              <th>Trend (by Date)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.join("")}
+          </tbody>
+        </table>
+      `;
+
+      // Show raw table
+      renderTable(filteredLeads);
+    }
+
+    function renderTable(data) {
+      if (!data.length) {
+        document.getElementById('table-container').innerHTML = "<i>No data</i>";
+        return;
+      }
+      let headerHtml = headers.map(h => `<th>${h}</th>`).join("");
+      let bodyHtml = data.map(row => 
+        "<tr>" + headers.map(h => `<td>${row[h]}</td>`).join("") + "</tr>"
+      ).join("");
+      document.getElementById('table-container').innerHTML = `
+        <details open>
+          <summary>View Raw Data Table (${data.length} rows)</summary>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr>${headerHtml}</tr></thead>
+              <tbody>${bodyHtml}</tbody>
+            </table>
+          </div>
+        </details>
+      `;
+    }
+  </script>
+</body>
+</html>
