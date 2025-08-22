@@ -1,240 +1,338 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>Lead Report Analyzer</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>
-    body { font-family: sans-serif; margin: 2rem; }
-    h1 { font-size: 1.7rem; }
-    input[type="file"] { margin-bottom: 1rem; }
-    #stats, #summary, #table-container { margin-top: 2rem; }
-    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
-    th, td { border: 1px solid #ccc; padding: 0.3rem; text-align: left; }
-    th { background: #f4f4f4; }
-    .flex-row { display: flex; gap: 2rem; flex-wrap: wrap; }
-    .summary-box { background: #f9f9f9; padding: 1rem; margin-bottom: 1rem; border-radius: 6px; box-shadow: 0 1px 2px #ddd; }
-    label { margin-right: 0.5rem; }
-    select, input[type="date"] { margin-right: 1rem; }
-    .hidden { display: none; }
-    @media (max-width:700px) {
-      .flex-row { flex-direction: column; gap: 1rem; }
-    }
-  </style>
-  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+    <meta charset="UTF-8">
+    <title>Lead Report Analyzer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body { font-family: sans-serif; margin: 2rem; }
+        h1 { font-size: 1.7rem; }
+        input[type="file"] { margin-bottom: 1rem; }
+        #stats, #summary, #table-container { margin-top: 2rem; }
+        table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+        th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; vertical-align: top; }
+        th { background: #f4f4f4; }
+        .flex-row { display: flex; gap: 2rem; flex-wrap: wrap; }
+        .summary-box { 
+            background: #f9f9f9; 
+            padding: 1rem; 
+            margin-bottom: 1rem; 
+            border-radius: 6px; 
+            box-shadow: 0 1px 2px #ddd; 
+        }
+        label { margin-right: 0.5rem; }
+        select, input[type="date"] { margin-right: 1rem; padding: 0.3rem; }
+        .hidden { display: none; }
+        .trend-cell { min-width: 400px; } /* Ensure trend column is wide enough */
+        .trend-canvas { 
+            width: 400px !important; 
+            height: 80px !important; 
+            margin: 0.5rem 0;
+        }
+    </style>
+    <!-- Load Chart.js first -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- Then Papa Parse -->
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 </head>
 <body>
-  <h1>Lead Report Analyzer</h1>
-  <p>Upload your CSV file to analyze leads, totals, trends, and more.</p>
-  <input type="file" id="csvFile" accept=".csv">
+    <h1>Lead Report Analyzer</h1>
+    <p>Upload your CSV file to analyze leads, totals, trends, and more.</p>
+    <input type="file" id="csvFile" accept=".csv">
 
-  <div id="controls" class="hidden">
-    <div class="flex-row">
-      <div>
-        <label for="groupBy">Group By:</label>
-        <select id="groupBy">
-          <option value="Subid1">Subid1</option>
-          <option value="Subid2">Subid2</option>
-          <option value="Date">Date</option>
-          <option value="Affiliate">Affiliate</option>
-          <option value="Campaign">Campaign</option>
-        </select>
-      </div>
-      <div>
-        <label for="dateFilter">Filter by Date:</label>
-        <input type="date" id="dateFilter">
-        <button id="clearDate">Clear</button>
-      </div>
-      <div>
-        <label for="textFilter">Text Search:</label>
-        <input type="text" id="textFilter" placeholder="Type to filter...">
-      </div>
-    </div>
-  </div>
-
-  <div id="summary"></div>
-  <div id="stats"></div>
-  <div id="table-container"></div>
-
-  <script>
-    let leads = [];
-    let headers = [];
-    let summaryData = {};
-
-    function parseDate(str) {
-      if (!str) return null;
-      const d = new Date(str);
-      if (!isNaN(d)) return d;
-      const parts = str.split(/[\/\s:]+/);
-      if (parts.length >= 3) {
-        let y, m, d;
-        if (parts[2].length === 4) {
-          m = parseInt(parts[0]) - 1;
-          d = parseInt(parts[1]);
-          y = parseInt(parts[2]);
-        } else {
-          y = parseInt(parts[0]);
-          m = parseInt(parts[1]) - 1;
-          d = parseInt(parts[2]);
-        }
-        return new Date(y, m, d);
-      }
-      return null;
-    }
-
-    document.getElementById('csvFile').addEventListener('change', function(e) {
-      const file = e.target.files[0];
-      if (!file) return;
-      Papa.parse(file, {
-        header: true,
-        skipEmptyLines: true,
-        complete: function(results) {
-          leads = results.data.filter(row => row["Lead ID"]);
-          headers = results.meta.fields;
-          document.getElementById('controls').classList.remove('hidden');
-          document.getElementById('textFilter').value = '';
-          renderStats();
-        }
-      });
-    });
-
-    document.getElementById('groupBy').addEventListener('change', renderStats);
-    document.getElementById('dateFilter').addEventListener('input', renderStats);
-    document.getElementById('clearDate').addEventListener('click', function() {
-      document.getElementById('dateFilter').value = '';
-      renderStats();
-    });
-    document.getElementById('textFilter').addEventListener('input', renderStats);
-
-    function renderStats() {
-      let groupBy = document.getElementById('groupBy').value;
-      let dateFilter = document.getElementById('dateFilter').value;
-      let textFilter = document.getElementById('textFilter').value.trim().toLowerCase();
-
-      let filteredLeads = leads;
-
-      if (dateFilter) {
-        filteredLeads = filteredLeads.filter(row => {
-          let d = parseDate(row["Date"]);
-          if (!d) return false;
-          let f = new Date(dateFilter);
-          return d.getFullYear() === f.getFullYear() &&
-                 d.getMonth() === f.getMonth() &&
-                 d.getDate() === f.getDate();
-        });
-      }
-
-      if (textFilter) {
-        filteredLeads = filteredLeads.filter(row => {
-          return headers.some(h =>
-            (row[h] || '').toString().toLowerCase().includes(textFilter)
-          );
-        });
-      }
-
-      summaryData = {};
-      filteredLeads.forEach(row => {
-        let key;
-        if (groupBy === "Date") {
-          let d = parseDate(row["Date"]);
-          key = d ? d.toISOString().split('T')[0] : "(blank)";
-        } else {
-          key = row[groupBy] || "(blank)";
-        }
-        if (!summaryData[key]) {
-          summaryData[key] = { count: 0, sales: 0, net: 0, leads: [], dates: {} };
-        }
-        summaryData[key].count += 1;
-        let sales = parseFloat(row["Sales"]) || 0;
-        summaryData[key].sales += sales;
-        let net = parseFloat(row["Net Rate"]) || 0;
-        summaryData[key].net += net;
-        summaryData[key].leads.push(row);
-        let d = parseDate(row["Date"]);
-        if (d) {
-          let ds = d.toISOString().split('T')[0];
-          summaryData[key].dates[ds] = (summaryData[key].dates[ds] || 0) + 1;
-        }
-      });
-
-      let totalLeads = filteredLeads.length;
-      let totalSales = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Sales"]) || 0), 0);
-      let totalNet = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Net Rate"]) || 0), 0);
-      let uniqueDates = [...new Set(filteredLeads.map(r => {
-        let d = parseDate(r["Date"]);
-        return d ? d.toISOString().split('T')[0] : "";
-      }).filter(Boolean))];
-
-      let totalClicks = filteredLeads.length;
-      let epc = totalClicks ? (totalNet / totalClicks).toFixed(2) : "0.00";
-
-      document.getElementById('summary').innerHTML = `
-        <div class="summary-box">
-          <strong>Total Leads:</strong> ${totalLeads}
-          <strong style="margin-left:2rem;">Total Sales:</strong> ${totalSales}
-          <strong style="margin-left:2rem;">Total Net:</strong> $${totalNet}
-          <strong style="margin-left:2rem;">EPC:</strong> $${epc}
-          <strong style="margin-left:2rem;">Date Range:</strong> ${uniqueDates.length ? uniqueDates[0] + " to " + uniqueDates[uniqueDates.length-1] : "N/A"}
+    <div id="controls" class="hidden">
+        <div class="flex-row">
+            <div>
+                <label for="groupBy">Group By:</label>
+                <select id="groupBy">
+                    <option value="Subid1">Subid1</option>
+                    <option value="Subid2">Subid2</option>
+                    <option value="Date">Date</option>
+                    <option value="Affiliate">Affiliate</option>
+                    <option value="Campaign">Campaign</option>
+                </select>
+            </div>
+            <div>
+                <label for="dateFilter">Filter by Date:</label>
+                <input type="date" id="dateFilter">
+                <button id="clearDate">Clear</button>
+            </div>
+            <div>
+                <label for="textFilter">Text Search:</label>
+                <input type="text" id="textFilter" placeholder="Type to filter...">
+            </div>
         </div>
-      `;
+    </div>
 
-      let rows = [];
-      Object.entries(summaryData).forEach(([key, data]) => {
-        let trendHtml = Object.entries(data.dates).map(([date, count]) => `${date}: ${count}`).join("<br>");
-        rows.push(`
-          <tr>
-            <td>${key}</td>
-            <td>${data.count}</td>
-            <td>${data.sales}</td>
-            <td>$${data.net}</td>
-            <td>$${(data.net/data.count).toFixed(2)}</td>
-            <td>${trendHtml}</td>
-          </tr>
-        `);
-      });
+    <div id="summary"></div>
+    <div id="stats"></div>
+    <div id="table-container"></div>
 
-      document.getElementById('stats').innerHTML = `
-        <table>
-          <thead>
-            <tr>
-              <th>${groupBy}</th>
-              <th>Lead Count</th>
-              <th>Sales</th>
-              <th>Net</th>
-              <th>EPC</th>
-              <th>Trend (by Date)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.join("")}
-          </tbody>
-        </table>
-      `;
+    <script>
+        let leads = [];
+        let headers = [];
+        let summaryData = {};
 
-      renderTable(filteredLeads);
-    }
+        function parseDate(str) {
+            if (!str) return null;
+            const d = new Date(str);
+            if (!isNaN(d)) return d;
+            const parts = str.split(/[\/\s:]+/);
+            if (parts.length >= 3) {
+                let y, m, d;
+                if (parts[2].length === 4) {
+                    m = parseInt(parts[0]) - 1;
+                    d = parseInt(parts[1]);
+                    y = parseInt(parts[2]);
+                } else {
+                    y = parseInt(parts[0]);
+                    m = parseInt(parts[1]) - 1;
+                    d = parseInt(parts[2]);
+                }
+                return new Date(y, m, d);
+            }
+            return null;
+        }
 
-    function renderTable(data) {
-      if (!data.length) {
-        document.getElementById('table-container').innerHTML = "<i>No data</i>";
-        return;
-      }
-      let headerHtml = headers.map(h => `<th>${h}</th>`).join("");
-      let bodyHtml = data.map(row =>
-        "<tr>" + headers.map(h => `<td>${row[h]}</td>`).join("") + "</tr>"
-      ).join("");
-      document.getElementById('table-container').innerHTML = `
-        <details open>
-          <summary>View Raw Data Table (${data.length} rows)</summary>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead><tr>${headerHtml}</tr></thead>
-              <tbody>${bodyHtml}</tbody>
-            </table>
-          </div>
-        </details>
-      `;
-    }
-  </script>
+        function formatDate(date) {
+            if (!date) return '';
+            return date.toISOString().split('T')[0];
+        }
+
+        document.getElementById('csvFile').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    leads = results.data.filter(row => row["Lead ID"]);
+                    headers = results.meta.fields;
+                    document.getElementById('controls').classList.remove('hidden');
+                    document.getElementById('textFilter').value = '';
+                    renderStats();
+                }
+            });
+        });
+
+        document.getElementById('groupBy').addEventListener('change', renderStats);
+        document.getElementById('dateFilter').addEventListener('input', renderStats);
+        document.getElementById('clearDate').addEventListener('click', function() {
+            document.getElementById('dateFilter').value = '';
+            renderStats();
+        });
+        document.getElementById('textFilter').addEventListener('input', renderStats);
+
+        function createChart(canvasId, dates, counts) {
+            const ctx = document.getElementById(canvasId);
+            if (!ctx) return;
+
+            return new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: dates,
+                    datasets: [{
+                        data: counts,
+                        borderColor: '#1976d2',
+                        backgroundColor: 'rgba(25,118,210,0.1)',
+                        fill: true,
+                        tension: 0.1,
+                        pointRadius: 4,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { 
+                            enabled: true,
+                            displayColors: false,
+                            callbacks: {
+                                label: function(context) {
+                                    return `Leads: ${context.parsed.y}`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            ticks: {
+                                maxRotation: 45,
+                                minRotation: 45,
+                                autoSkip: true,
+                                maxTicksLimit: 8,
+                                font: { size: 10 }
+                            }
+                        },
+                        y: {
+                            display: true,
+                            beginAtZero: true,
+                            grid: { display: false },
+                            ticks: { 
+                                font: { size: 10 },
+                                precision: 0
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderStats() {
+            let groupBy = document.getElementById('groupBy').value;
+            let dateFilter = document.getElementById('dateFilter').value;
+            let textFilter = document.getElementById('textFilter').value.trim().toLowerCase();
+
+            let filteredLeads = leads;
+
+            if (dateFilter) {
+                filteredLeads = filteredLeads.filter(row => {
+                    let d = parseDate(row["Date"]);
+                    if (!d) return false;
+                    let f = new Date(dateFilter);
+                    return d.getFullYear() === f.getFullYear() &&
+                           d.getMonth() === f.getMonth() &&
+                           d.getDate() === f.getDate();
+                });
+            }
+
+            if (textFilter) {
+                filteredLeads = filteredLeads.filter(row => {
+                    return headers.some(h =>
+                        String(row[h] || '').toLowerCase().includes(textFilter)
+                    );
+                });
+            }
+
+            summaryData = {};
+            filteredLeads.forEach(row => {
+                let key;
+                if (groupBy === "Date") {
+                    let d = parseDate(row["Date"]);
+                    key = d ? formatDate(d) : "(blank)";
+                } else {
+                    key = row[groupBy] || "(blank)";
+                }
+                
+                if (!summaryData[key]) {
+                    summaryData[key] = {
+                        count: 0,
+                        sales: 0,
+                        net: 0,
+                        dates: {}
+                    };
+                }
+                
+                summaryData[key].count += 1;
+                summaryData[key].sales += parseFloat(row["Sales"]) || 0;
+                summaryData[key].net += parseFloat(row["Net Rate"]) || 0;
+                
+                let d = parseDate(row["Date"]);
+                if (d) {
+                    let ds = formatDate(d);
+                    summaryData[key].dates[ds] = (summaryData[key].dates[ds] || 0) + 1;
+                }
+            });
+
+            // Calculate totals
+            let totalLeads = filteredLeads.length;
+            let totalSales = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Sales"]) || 0), 0);
+            let totalNet = filteredLeads.reduce((sum, r) => sum + (parseFloat(r["Net Rate"]) || 0), 0);
+            let epc = totalLeads ? (totalNet / totalLeads).toFixed(2) : "0.00";
+
+            // Get date range
+            let dates = filteredLeads
+                .map(r => parseDate(r["Date"]))
+                .filter(d => d)
+                .sort((a, b) => a - b);
+            let dateRange = dates.length ? 
+                `${formatDate(dates[0])} to ${formatDate(dates[dates.length-1])}` : 
+                "N/A";
+
+            // Render summary
+            document.getElementById('summary').innerHTML = `
+                <div class="summary-box">
+                    <strong>Total Leads:</strong> ${totalLeads}
+                    <strong style="margin-left:2rem;">Total Sales:</strong> ${totalSales}
+                    <strong style="margin-left:2rem;">Total Net:</strong> $${totalNet}
+                    <strong style="margin-left:2rem;">EPC:</strong> $${epc}
+                    <strong style="margin-left:2rem;">Date Range:</strong> ${dateRange}
+                </div>
+            `;
+
+            // Prepare table rows and charts
+            let rows = [];
+            let chartIdx = 0;
+            Object.entries(summaryData).forEach(([key, data]) => {
+                const canvasId = `chart_${chartIdx++}`;
+                rows.push(`
+                    <tr>
+                        <td>${key}</td>
+                        <td>${data.count}</td>
+                        <td>${data.sales}</td>
+                        <td>$${data.net.toFixed(2)}</td>
+                        <td>$${(data.net/data.count).toFixed(2)}</td>
+                        <td class="trend-cell">
+                            <canvas id="${canvasId}" class="trend-canvas"></canvas>
+                        </td>
+                    </tr>
+                `);
+            });
+
+            // Render table
+            document.getElementById('stats').innerHTML = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>${groupBy}</th>
+                            <th>Lead Count</th>
+                            <th>Sales</th>
+                            <th>Net</th>
+                            <th>EPC</th>
+                            <th>Trend (by Date)</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows.join('')}</tbody>
+                </table>
+            `;
+
+            // Create charts after table is rendered
+            chartIdx = 0;
+            Object.entries(summaryData).forEach(([key, data]) => {
+                const dates = Object.keys(data.dates).sort();
+                const counts = dates.map(d => data.dates[d]);
+                createChart(`chart_${chartIdx++}`, dates, counts);
+            });
+
+            // Render detailed table
+            renderTable(filteredLeads);
+        }
+
+        function renderTable(data) {
+            if (!data.length) {
+                document.getElementById('table-container').innerHTML = "<i>No data</i>";
+                return;
+            }
+            
+            const headerHtml = headers.map(h => `<th>${h}</th>`).join('');
+            const bodyHtml = data.map(row =>
+                "<tr>" + headers.map(h => `<td>${row[h] || ''}</td>`).join('') + "</tr>"
+            ).join('');
+
+            document.getElementById('table-container').innerHTML = `
+                <details>
+                    <summary>View Raw Data Table (${data.length} rows)</summary>
+                    <div style="overflow-x:auto;">
+                        <table>
+                            <thead><tr>${headerHtml}</tr></thead>
+                            <tbody>${bodyHtml}</tbody>
+                        </table>
+                    </div>
+                </details>
+            `;
+        }
+    </script>
 </body>
 </html>
